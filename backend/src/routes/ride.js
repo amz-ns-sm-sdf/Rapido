@@ -1,6 +1,7 @@
 import express from 'express';
 import rideService from '../services/rideService.js';
 import fareService from '../services/fareService.js';
+import { jsonDB } from '../db/connection.js';
 
 const router = express.Router();
 
@@ -22,14 +23,12 @@ router.post('/book', async (req, res) => {
       dropoffLat,
       dropoffLng,
       pickupAddr,
-      dropoffAddr
+      dropoffAddr,
+      estimatedFare: fare,
+      distanceKm
     };
 
     const ride = await rideService.bookRide(passengerId, rideData);
-
-    // Update estimated fare
-    const rideUpdateQuery = `UPDATE rides SET estimated_fare = $1, distance_km = $2 WHERE id = $3`;
-    // In production, use pool.query here
 
     res.json({
       rideId: ride.id,

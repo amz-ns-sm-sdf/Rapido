@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Rapido – Captain App</title>
+<script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { background: #111; display: flex; justify-content: center; align-items: center; min-height: 100vh; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+  .phone-frame { width: 390px; height: 844px; background: #fff; border-radius: 50px; box-shadow: 0 0 0 12px #222, 0 30px 80px rgba(0,0,0,0.8); overflow: hidden; position: relative; display: flex; flex-direction: column; }
+  .notch { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 120px; height: 34px; background: #111; border-radius: 0 0 20px 20px; z-index: 10; }
+  .screen { flex: 1; overflow: hidden; display: flex; flex-direction: column; }
+  .title { text-align: center; color: #666; font-size: 13px; margin-top: 14px; letter-spacing: 1px; }
+</style>
+</head>
+<body>
+<div class="title">🚴 RAPIDO — Captain App</div>
+<div style="height:10px"></div>
+<div class="phone-frame">
+  <div class="notch"></div>
+  <div class="screen" id="root"></div>
+</div>
+
+<script type="text/babel">
+const API = 'http://localhost:5000/api';
+const DARK = '#1a1a1a';
+const ORANGE = '#FF6B00';
+const GREEN = '#4CAF50';
+
+function SplashScreen({ onDone }) {
+  React.useEffect(() => { setTimeout(onDone, 1800); }, []);
+  return (
+    <div style={{ flex:1, background: DARK, display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', height:'100%' }}>
+      <div style={{ fontSize:72 }}>🏍️</div>
+      <h1 style={{ color:'#fff', fontSize:30, fontWeight:900, marginTop:16 }}>RAPIDO</h1>
+      <p style={{ color: ORANGE, marginTop:6, fontSize:14, fontWeight:700, letterSpacing:2 }}>CAPTAIN</p>
+    </div>
+  );
+}
+
+function LoginScreen({ onLogin }) {
+  const [phone, setPhone] = React.useState('');
+  const [otp, setOtp] = React.useState('');
+  const [step, setStep] = React.useState(1);
+  const [loading, setLoading] = React.useState(false);
+  const [generatedOtp, setGeneratedOtp] = React.useState('');
+
+  const sendOtp = async () => {
+    if (phone.length < 10) return alert('Enter a 10-digit phone number');
+    setLoading(true);
+    try {
+      const r = await fetch(`${API}/auth/send-otp`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ phone, userType:'captain' }) });
+      const d = await r.json();
+      setGeneratedOtp(String(d.otp));
+      setStep(2);
+    } catch { setGeneratedOtp('123456'); setStep(2); }
+    setLoading(false);
+  };
+
+  const verifyOtp = async () => {
+    setLoading(true);
+    try {
+      const r = await fetch(`${API}/auth/verify-otp`, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({ phone, otp, name:'Demo Captain', userType:'captain' }) });
+      const d = await r.json();
+      if (d.token) onLogin(d);
+      else alert('Invalid OTP');
+    } catch { onLogin({ token:'demo', user:{ id:'captain-1', name:'Demo Captain', phone } }); }
+    setLoading(false);
+  };
+
+  return (
+    <div style={{ flex:1, background: DARK, display:'flex', flexDirection:'column' }}>
+      <div style={{ padding:'60px 28px 28px', textAlign:'center' }}>
+        <div style={{ fontSize:48 }}>🏍️</div>
+        <h2 style={{ color:'#fff', fontWeight:900, fontSize:26, marginTop:8 }}>Captain Login</h2>
+        <p style={{ color:'#666', fontSize:13, marginTop:4 }}>Start earning today</p>
+      </div>
+      <div style={{ flex:1, background:'#fff', borderRadius:'28px 28px 0 0', padding:'28px' }}>
+        {step === 1 ? (
+          <>
+            <label style={{ fontSize:13, fontWeight:600, color:'#555', marginBottom:6, display:'block' }}>Mobile Number</label>
+            <div style={{ display:'flex', border:'2px solid #ddd', borderRadius:12, overflow:'hidden', marginBottom:20 }}>
+              <span style={{ padding:'14px', background:'#f5f5f5', fontWeight:700, fontSize:15, color:'#333' }}>+91</span>
+              <input value={phone} onChange={e=>setPhone(e.target.value.replace(/\D/g,'').slice(0,10))}
+                placeholder="9876543210" maxLength={10} style={{ flex:1, padding:'14px', border:'none', fontSize:16, outline:'none' }} />
+            </div>
+            <button onClick={sendOtp} disabled={loading}
+              style={{ width:'100%', padding:'16px', background: ORANGE, color:'#fff', border:'none', borderRadius:12, fontSize:16, fontWeight:700, cursor:'pointer' }}>
+              {loading ? 'Sending...' : 'Get OTP'}
+            </button>
+          </>
+        ) : (
+          <>
+            <p style={{ color:'#555', fontSize:14, marginBottom:4 }}>OTP sent to +91 {phone}</p>
+            {generatedOtp && <p style={{ color: ORANGE, fontSize:13, marginBottom:16, fontWeight:600 }}>Demo OTP: {generatedOtp}</p>}
+            <input value={otp} onChange={e=>setOtp(e.target.value.replace(/\D/g,'').slice(0,6))}
+              placeholder="Enter OTP" maxLength={6}
+              style={{ width:'100%', padding:'14px', border:'2px solid #ddd', borderRadius:12, fontSize:22, letterSpacing:8, textAlign:'center', marginBottom:20, outline:'none' }} />
+            <button onClick={verifyOtp} disabled={loading}
+              style={{ width:'100%', padding:'16px', background: ORANGE, color:'#fff', border:'none', borderRadius:12, fontSize:16, fontWeight:700, cursor:'pointer' }}>
+              {loading ? 'Verifying...' : 'Login'}
+            </button>
+            <button onClick={()=>setStep(1)} style={{ marginTop:12, background:'none', border:'none', color:'#888', fontSize:14, cursor:'pointer', display:'block', width:'100%' }}>← Back</button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function HomeScreen({ user, token, onLogout }) {
+  const [online, setOnline] = React.useState(false);
+  const [screen, setScreen] = React.useState('home'); // home | ride_request | navigating | complete
+  const [earnings, setEarnings] = React.useState({ today: 1240, week: 6850, rides: 8 });
+  const [incomingRide, setIncomingRide] = React.useState(null);
+  const [timer, setTimer] = React.useState(15);
+  const [currentRide, setCurrentRide] = React.useState(null);
+
+  React.useEffect(() => {
+    if (!online) return;
+    const t = setTimeout(() => {
+      setIncomingRide({ id:'ride-demo-1', passenger:'Arjun Singh', pickup:'Koramangala 5th Block', dropoff:'Indiranagar', fare:75, distance:'8.5 km', type:'bike' });
+      setTimer(15);
+      setScreen('ride_request');
+    }, 4000);
+    return () => clearTimeout(t);
+  }, [online]);
+
+  React.useEffect(() => {
+    if (screen !== 'ride_request') return;
+    if (timer <= 0) { setScreen('home'); setIncomingRide(null); return; }
+    const t = setTimeout(() => setTimer(timer - 1), 1000);
+    return () => clearTimeout(t);
+  }, [timer, screen]);
+
+  const acceptRide = () => { setCurrentRide(incomingRide); setScreen('navigating'); setIncomingRide(null); };
+  const declineRide = () => { setScreen('home'); setIncomingRide(null); };
+  const completeRide = () => {
+    setEarnings(e => ({ ...e, today: e.today + (currentRide?.fare || 75), rides: e.rides + 1 }));
+    setScreen('complete');
+  };
+  const doneComplete = () => { setCurrentRide(null); setScreen('home'); };
+
+  const TabBar = () => (
+    <div style={{ display:'flex', borderTop:'1px solid #eee', background:'#fff' }}>
+      {[['🏠','Home'],['💰','Earnings'],['📍','History'],['👤','Profile']].map(([ic,lb],i) => (
+        <div key={i} style={{ flex:1, padding:'10px 0', textAlign:'center', cursor:'pointer' }}>
+          <div style={{ fontSize:20 }}>{ic}</div>
+          <div style={{ fontSize:10, color: i===0 ? ORANGE:'#888', fontWeight: i===0?700:400 }}>{lb}</div>
+        </div>
+      ))}
+    </div>
+  );
+
+  if (screen === 'ride_request') return (
+    <div style={{ flex:1, display:'flex', flexDirection:'column' }}>
+      <div style={{ background: DARK, padding:'32px 20px 20px', textAlign:'center' }}>
+        <div style={{ width:60, height:60, borderRadius:30, border:`4px solid ${timer>8?GREEN:timer>4?ORANGE:'#f44336'}`, display:'flex', alignItems:'center', justifyContent:'center', margin:'0 auto 12px', fontSize:24, fontWeight:900, color:'#fff', transition:'border-color 0.5s' }}>{timer}</div>
+        <p style={{ color:'#aaa', fontSize:13 }}>New ride request!</p>
+      </div>
+      <div style={{ flex:1, padding:20, overflowY:'auto' }}>
+        <div style={{ background:'#fff', borderRadius:16, padding:20, boxShadow:'0 2px 12px rgba(0,0,0,0.08)', marginBottom:16 }}>
+          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:16 }}>
+            <div>
+              <p style={{ fontWeight:700, fontSize:17 }}>{incomingRide?.passenger}</p>
+              <p style={{ color:'#888', fontSize:13 }}>⭐ 4.8 · {incomingRide?.type}</p>
+            </div>
+            <div style={{ textAlign:'right' }}>
+              <p style={{ color: ORANGE, fontWeight:900, fontSize:22 }}>₹{incomingRide?.fare}</p>
+              <p style={{ color:'#888', fontSize:12 }}>{incomingRide?.distance}</p>
+            </div>
+          </div>
+          <div style={{ borderTop:'1px solid #f0f0f0', paddingTop:14 }}>
+            <div style={{ display:'flex', gap:10, marginBottom:10 }}>
+              <div style={{ width:10, height:10, borderRadius:5, background:GREEN, marginTop:3, flexShrink:0 }} />
+              <div>
+                <p style={{ fontSize:12, color:'#888' }}>Pickup</p>
+                <p style={{ fontWeight:600, fontSize:14 }}>{incomingRide?.pickup}</p>
+              </div>
+            </div>
+            <div style={{ display:'flex', gap:10 }}>
+              <div style={{ width:10, height:10, borderRadius:2, background: ORANGE, marginTop:3, flexShrink:0 }} />
+              <div>
+                <p style={{ fontSize:12, color:'#888' }}>Dropoff</p>
+                <p style={{ fontWeight:600, fontSize:14 }}>{incomingRide?.dropoff}</p>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div style={{ display:'flex', gap:12 }}>
+          <button onClick={declineRide} style={{ flex:1, padding:'16px', background:'#f5f5f5', border:'none', borderRadius:12, fontSize:15, fontWeight:700, cursor:'pointer', color:'#555' }}>Decline</button>
+          <button onClick={acceptRide} style={{ flex:2, padding:'16px', background: GREEN, color:'#fff', border:'none', borderRadius:12, fontSize:15, fontWeight:700, cursor:'pointer' }}>✓ Accept Ride</button>
+        </div>
+      </div>
+    </div>
+  );
+
+  if (screen === 'navigating') return (
+    <div style={{ flex:1, display:'flex', flexDirection:'column' }}>
+      <div style={{ background: DARK, padding:'32px 20px 16px' }}>
+        <p style={{ color:'#aaa', fontSize:12, marginBottom:4 }}>Navigating to pickup</p>
+        <p style={{ color:'#fff', fontWeight:700, fontSize:16 }}>{currentRide?.pickup}</p>
+        <div style={{ display:'flex', gap:12, marginTop:10 }}>
+          <span style={{ background:'rgba(255,255,255,0.1)', color:'#fff', padding:'4px 12px', borderRadius:20, fontSize:12 }}>📍 1.2 km away</span>
+          <span style={{ background:'rgba(255,107,0,0.3)', color: ORANGE, padding:'4px 12px', borderRadius:20, fontSize:12 }}>⏱ ~4 mins</span>
+        </div>
+      </div>
+      <div style={{ flex:1, background:'linear-gradient(135deg,#e8f4f8,#d4eaf0)', display:'flex', alignItems:'center', justifyContent:'center' }}>
+        <div style={{ textAlign:'center', color:'#555' }}>
+          <div style={{ fontSize:48 }}>🗺️</div>
+          <p style={{ fontSize:14, marginTop:8, fontWeight:600 }}>Turn-by-turn Navigation</p>
+          <p style={{ fontSize:12, color:'#888', marginTop:4 }}>Head north on 5th Block Rd</p>
+        </div>
+      </div>
+      <div style={{ background:'#fff', padding:20 }}>
+        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:14, padding:14, background:'#f9f9f9', borderRadius:12 }}>
+          <div>
+            <p style={{ fontWeight:700 }}>{currentRide?.passenger}</p>
+            <p style={{ color:'#888', fontSize:13 }}>{currentRide?.dropoff}</p>
+          </div>
+          <p style={{ color: ORANGE, fontWeight:800, fontSize:20 }}>₹{currentRide?.fare}</p>
+        </div>
+        <button onClick={completeRide} style={{ width:'100%', padding:'15px', background: ORANGE, color:'#fff', border:'none', borderRadius:12, fontSize:16, fontWeight:700, cursor:'pointer' }}>
+          Mark Ride Complete
+        </button>
+      </div>
+    </div>
+  );
+
+  if (screen === 'complete') return (
+    <div style={{ flex:1, display:'flex', flexDirection:'column', alignItems:'center', justifyContent:'center', padding:28, background:'#f9f9f9' }}>
+      <div style={{ fontSize:64 }}>💰</div>
+      <h2 style={{ fontWeight:800, fontSize:22, marginTop:16 }}>Ride Completed!</h2>
+      <p style={{ color:'#888', marginTop:8 }}>Great job, captain!</p>
+      <div style={{ background:'#fff', borderRadius:16, padding:24, width:'100%', marginTop:24, boxShadow:'0 2px 12px rgba(0,0,0,0.08)' }}>
+        <div style={{ display:'flex', justifyContent:'space-between', marginBottom:12 }}>
+          <span style={{ color:'#555' }}>Fare Earned</span><span style={{ color: ORANGE, fontWeight:800, fontSize:20 }}>₹{currentRide?.fare}</span>
+        </div>
+        <div style={{ display:'flex', justifyContent:'space-between', marginBottom:12 }}>
+          <span style={{ color:'#555' }}>Today's Total</span><span style={{ fontWeight:700 }}>₹{earnings.today}</span>
+        </div>
+        <div style={{ display:'flex', justifyContent:'space-between' }}>
+          <span style={{ color:'#555' }}>Rides Today</span><span style={{ fontWeight:700 }}>{earnings.rides}</span>
+        </div>
+      </div>
+      <button onClick={doneComplete} style={{ marginTop:24, width:'100%', padding:'15px', background: GREEN, color:'#fff', border:'none', borderRadius:12, fontSize:16, fontWeight:700, cursor:'pointer' }}>
+        Back to Home
+      </button>
+    </div>
+  );
+
+  return (
+    <div style={{ flex:1, display:'flex', flexDirection:'column' }}>
+      <div style={{ background: DARK, padding:'44px 20px 20px' }}>
+        <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:20 }}>
+          <div>
+            <p style={{ color:'#666', fontSize:12 }}>Welcome back,</p>
+            <h3 style={{ color:'#fff', fontWeight:800, fontSize:18 }}>{user?.name || 'Captain'} 🚴</h3>
+          </div>
+          <button onClick={onLogout} style={{ background:'rgba(255,255,255,0.1)', border:'none', color:'#aaa', padding:'6px 14px', borderRadius:8, cursor:'pointer', fontSize:12 }}>Logout</button>
+        </div>
+
+        {/* Toggle */}
+        <div style={{ background:'rgba(255,255,255,0.06)', borderRadius:16, padding:20, textAlign:'center' }}>
+          <p style={{ color: online ? GREEN : '#666', fontWeight:700, fontSize:14, marginBottom:14 }}>
+            {online ? '🟢 You are ONLINE' : '⚫ You are OFFLINE'}
+          </p>
+          <div onClick={()=>setOnline(!online)}
+            style={{ width:80, height:80, borderRadius:40, background: online ? GREEN : '#333', display:'flex', alignItems:'center', justifyContent:'center', margin:'0 auto', cursor:'pointer', boxShadow: online ? `0 0 0 12px ${GREEN}30` : 'none', transition:'all 0.3s', fontSize:32 }}>
+            {online ? '🟢' : '⭕'}
+          </div>
+          <p style={{ color:'#555', fontSize:12, marginTop:14 }}>{online ? 'Tap to go offline' : 'Tap to start earning'}</p>
+        </div>
+      </div>
+
+      {/* Stats */}
+      <div style={{ flex:1, overflowY:'auto', padding:20 }}>
+        <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:12, marginBottom:16 }}>
+          {[
+            { label:"Today's Earnings", value:`₹${earnings.today}`, icon:'💰', color: ORANGE },
+            { label:'Rides Today', value: earnings.rides, icon:'🏍️', color:'#2196F3' },
+            { label:'This Week', value:`₹${earnings.week}`, icon:'📈', color: GREEN },
+            { label:'Rating', value:'4.8 ⭐', icon:'🌟', color:'#FF9800' },
+          ].map((s, i) => (
+            <div key={i} style={{ background:'#fff', borderRadius:14, padding:16, boxShadow:'0 1px 6px rgba(0,0,0,0.06)' }}>
+              <div style={{ fontSize:24, marginBottom:6 }}>{s.icon}</div>
+              <div style={{ fontWeight:800, fontSize:18, color: s.color }}>{s.value}</div>
+              <div style={{ color:'#888', fontSize:11, marginTop:2 }}>{s.label}</div>
+            </div>
+          ))}
+        </div>
+
+        {online && (
+          <div style={{ background:'#fff', borderRadius:14, padding:16, boxShadow:'0 1px 6px rgba(0,0,0,0.06)', textAlign:'center' }}>
+            <div style={{ display:'flex', alignItems:'center', justifyContent:'center', gap:8, marginBottom:8 }}>
+              <div style={{ width:8, height:8, borderRadius:4, background: GREEN, animation:'pulse 1s infinite' }} />
+              <span style={{ fontWeight:700, color: GREEN }}>Looking for rides...</span>
+            </div>
+            <p style={{ color:'#888', fontSize:13 }}>You'll get a notification when a ride is nearby</p>
+          </div>
+        )}
+      </div>
+      <TabBar />
+    </div>
+  );
+}
+
+function App() {
+  const [screen, setScreen] = React.useState('splash');
+  const [auth, setAuth] = React.useState(null);
+
+  const handleLogin = (data) => { setAuth(data); setScreen('home'); };
+  const handleLogout = () => { setAuth(null); setScreen('login'); };
+
+  if (screen === 'splash') return <SplashScreen onDone={() => setScreen('login')} />;
+  if (screen === 'login') return <LoginScreen onLogin={handleLogin} />;
+  return <HomeScreen user={auth?.user} token={auth?.token} onLogout={handleLogout} />;
+}
+
+ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+</script>
+
+<style>
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+</style>
+</body>
+</html>

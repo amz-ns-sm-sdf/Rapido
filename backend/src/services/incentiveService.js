@@ -1,126 +1,171 @@
-import pool from '../db/connection.js';
+import { jsonDB } from '../db/connection.js';
 
 class IncentiveService {
   async checkAndCreditIncentives(captainId) {
     const today = new Date().toISOString().split('T')[0];
-    
+
     // Check rain bonus
     await this.checkRainBonus(captainId);
-    
+
     // Check long pickup bonus
     await this.checkLongPickupBonus(captainId);
-    
+
     // Check daily bonus
     await this.checkDailyBonus(captainId, today);
   }
 
   async checkRainBonus(captainId) {
-    // If it's raining and captain completed 5 rides today
-    const query = `
-      SELECT COUNT(*) as ride_count FROM rides
-      WHERE captain_id = $1
-        AND status = 'RIDE_COMPLETED'
-        AND DATE(completed_at) = CURRENT_DATE
-    `;
+    // Count completed rides today
+    const today = new Date().toISOString().split('T')[0];
+    const completedRides = jsonDB.get('rides').filter(ride =>
+      ride.captain_id === captainId &&
+      ride.status === 'RIDE_COMPLETED' &&
+      ride.completed_at &&
+      ride.completed_at.startsWith(today)
+    );
 
-    const result = await pool.query(query, [captainId]);
-    
-    if (result.rows[0].ride_count >= 5) {
+    if (completedRides.length >= 5) {
       // Check if already credited today
-      const checkQuery = `
-        SELECT id FROM incentives
-        WHERE captain_id = $1 AND type = 'rain'
-        AND DATE(earned_at) = CURRENT_DATE
-      `;
-      const checkResult = await pool.query(checkQuery, [captainId]);
-      
-      if (checkResult.rows.length === 0) {
-        const insertQuery = `
-          INSERT INTO incentives (captain_id, type, amount, description)
-          VALUES ($1, 'rain', 100, 'Rain bonus - 5 rides completed')
-        `;
-        await pool.query(insertQuery, [captainId]);
+      const existingBonus = jsonDB.findOne('incentives', i =>
+        i.captain_id === captainId &&
+        i.type === 'rain' &&
+        i.earned_at &&
+        i.earned_at.startsWith(today)
+      );
+
+      if (!existingBonus) {
+        const incentive = {
+          captain_id: captainId,
+          type: 'rain',
+          amount: 100,
+          description: 'Rain bonus - 5 rides completed',
+          earned_at: new Date().toISOString(),
+          claimed: false
+        };
+
+        jsonDB.insert('incentives', incentive);
+        console.log(`🌧️ Rain bonus credited to captain ${captainId}: ₹100`);
       }
     }
   }
 
   async checkLongPickupBonus(captainId) {
-    // Bonus if captain travelled > 2km to pickup
-    const query = `
-      SELECT id, ST_Distance(current_location, pickup_location) / 1000 as distance_km
-      FROM rides
-      WHERE captain_id = $1 AND status = 'RIDE_STARTED'
-      LIMIT 1
-    `;
+    // Check current ride for long pickup distance
+    const currentRide = jsonDB.findOne('rides', ride =>
+      ride.captain_id === captainId &&
+      ride.status === 'RIDE_STARTED'
+    );
 
-    const result = await pool.query(query, [captainId]);
-    
-    if (result.rows.length > 0 && result.rows[0].distance_km > 2) {
-      const insertQuery = `
-        INSERT INTO incentives (captain_id, type, amount, description)
-        VALUES ($1, 'long_pickup', 50, 'Long pickup bonus')
-      `;
-      await pool.query(insertQuery, [captainId]);
+    if (currentRide && currentRide.pickup_location && currentRide.captain_location) {
+      // Calculate distance from captain to pickup
+      const distance = this.calculateDistance(
+        currentRide.captain_location.lat, currentRide.captain_location.lng,
+        currentRide.pickup_location.lat, currentRide.pickup_location.lng
+      );
+
+      if (distance > 2) {
+        const incentive = {
+          captain_id: captainId,
+          type: 'long_pickup',
+          amount: 50,
+          description: 'Long pickup bonus',
+          earned_at: new Date().toISOString(),
+          claimed: false
+        };
+
+        jsonDB.insert('incentives', incentive);
+        console.log(`📍 Long pickup bonus credited to captain ${captainId}: ₹50`);
+      }
     }
   }
 
   async checkDailyBonus(captainId, date) {
-    const query = `
-      SELECT COUNT(*) as ride_count FROM rides
-      WHERE captain_id = $1
-        AND status = 'RIDE_COMPLETED'
-        AND DATE(completed_at) = $2
-    `;
+    const completedRides = jsonDB.get('rides').filter(ride =>
+      ride.captain_id === captainId &&
+      ride.status === 'RIDE_COMPLETED' &&
+      ride.completed_at &&
+      ride.completed_at.startsWith(date)
+    );
 
-    const result = await pool.query(query, [captainId, date]);
-    const rideCount = result.rows[0].ride_count;
-
+    const rideCount = completedRides.length;
     let bonus = 0;
+
     if (rideCount >= 20) bonus = 500;
     else if (rideCount >= 15) bonus = 300;
     else if (rideCount >= 10) bonus = 200;
 
     if (bonus > 0) {
-      const insertQuery = `
-        INSERT INTO incentives (captain_id, type, amount, description)
-        VALUES ($1, 'daily', $2, $3)
-        ON CONFLICT DO NOTHING
-      `;
-      await pool.query(insertQuery, [captainId, bonus, `Daily bonus - ${rideCount} rides`]);
+      // Check if already credited
+      const existingBonus = jsonDB.findOne('incentives', i =>
+        i.captain_id === captainId &&
+        i.type === 'daily' &&
+        i.earned_at &&
+        i.earned_at.startsWith(date)
+      );
+
+      if (!existingBonus) {
+        const incentive = {
+          captain_id: captainId,
+          type: 'daily',
+          amount: bonus,
+          description: `Daily bonus - ${rideCount} rides`,
+          earned_at: new Date().toISOString(),
+          claimed: false
+        };
+
+        jsonDB.insert('incentives', incentive);
+        console.log(`📅 Daily bonus credited to captain ${captainId}: ₹${bonus}`);
+      }
     }
   }
 
   async getIncentives(captainId) {
-    const query = `
-      SELECT * FROM incentives
-      WHERE captain_id = $1
-      ORDER BY earned_at DESC
-    `;
+    const incentives = jsonDB.query('incentives', {
+      where: i => i.captain_id === captainId,
+      orderBy: 'earned_at',
+      order: 'desc'
+    });
 
-    const result = await pool.query(query, [captainId]);
-    return result.rows;
+    console.log(`🎁 Retrieved ${incentives.length} incentives for captain ${captainId}`);
+    return incentives;
   }
 
   async claimIncentive(incentiveId) {
-    const query = `
-      UPDATE incentives
-      SET claimed_at = CURRENT_TIMESTAMP
-      WHERE id = $1
-      RETURNING *
-    `;
+    const incentive = jsonDB.findOne('incentives', i => i.id === incentiveId);
 
-    const result = await pool.query(query, [incentiveId]);
-    
-    if (result.rows.length > 0) {
-      const incentive = result.rows[0];
-      // Credit to captain's wallet
-      await pool.query(
-        `UPDATE captains SET wallet_balance = wallet_balance + $1 WHERE id = $2`,
-        [incentive.amount, incentive.captain_id]
-      );
+    if (!incentive || incentive.claimed) {
+      return null;
     }
 
-    return result.rows[0];
+    // Mark as claimed
+    const updatedIncentive = jsonDB.update('incentives', incentiveId, {
+      claimed: true,
+      claimed_at: new Date().toISOString()
+    });
+
+    if (updatedIncentive) {
+      // Credit to captain's wallet
+      const captain = jsonDB.findOne('captains', c => c.id === incentive.captain_id);
+      if (captain) {
+        const newBalance = (captain.wallet_balance || 0) + incentive.amount;
+        jsonDB.update('captains', incentive.captain_id, { wallet_balance: newBalance });
+        console.log(`💰 Incentive claimed: ₹${incentive.amount} added to captain ${incentive.captain_id}'s wallet`);
+      }
+    }
+
+    return updatedIncentive;
+  }
+
+  // Helper function for distance calculation
+  calculateDistance(lat1, lng1, lat2, lng2) {
+    const R = 6371; // Earth's radius in km
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLng = (lng2 - lng1) * Math.PI / 180;
+    const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+      Math.sin(dLng/2) * Math.sin(dLng/2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    return R * c;
   }
 }
 

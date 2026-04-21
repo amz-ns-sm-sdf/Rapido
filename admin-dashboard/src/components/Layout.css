@@ -16,13 +16,17 @@
 }
 
 .logo {
-  padding: 20px;
-  border-bottom: 1px solid #333;
+  padding: 16px 20px;
+  border-bottom: 1px solid #2a2a2a;
+  display: flex;
+  align-items: center;
 }
 
 .logo h2 {
   font-size: 18px;
   white-space: nowrap;
+  color: #FF6B00;
+  margin: 0;
 }
 
 .sidebar.closed .logo h2 {

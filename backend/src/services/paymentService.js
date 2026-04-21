@@ -1,95 +1,122 @@
-import pool from '../db/connection.js';
+import { jsonDB } from '../db/connection.js';
 
 class PaymentService {
   async createOrder(rideId, amount) {
-    // Razorpay order creation (would use Razorpay SDK in production)
-    const query = `
-      INSERT INTO payments (ride_id, amount, payment_mode, status)
-      VALUES ($1, $2, 'card', 'pending')
-      RETURNING *
-    `;
+    // Mock Razorpay order creation
+    const orderId = `order_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
 
-    const result = await pool.query(query, [rideId, amount]);
-    return result.rows[0];
+    const payment = {
+      ride_id: rideId,
+      amount: parseFloat(amount),
+      payment_mode: 'wallet',
+      status: 'pending',
+      razorpay_order_id: orderId
+    };
+
+    const createdPayment = jsonDB.insert('payments', payment);
+    console.log(`💳 Created payment order: ${createdPayment.id} for ₹${amount}`);
+    return createdPayment;
   }
 
   async verifyPayment(rideId, razorpayPaymentId, razorpaySignature) {
-    // Verify signature with Razorpay
-    const query = `
-      UPDATE payments
-      SET razorpay_payment_id = $1, razorpay_signature = $2, status = 'completed'
-      WHERE ride_id = $3
-      RETURNING *
-    `;
-
-    const result = await pool.query(query, [razorpayPaymentId, razorpaySignature, rideId]);
-    
-    // Update ride status to PAYMENT_PROCESSED
-    await pool.query(
-      `UPDATE rides SET status = 'PAYMENT_PROCESSED' WHERE id = $1`,
-      [rideId]
+    // Mock payment verification
+    const updatedPayment = jsonDB.update('payments',
+      jsonDB.findOne('payments', p => p.ride_id === rideId)?.id,
+      {
+        razorpay_payment_id: razorpayPaymentId,
+        razorpay_signature: razorpaySignature,
+        status: 'completed',
+        completed_at: new Date().toISOString()
+      }
     );
 
-    return result.rows[0];
+    if (updatedPayment) {
+      // Update ride status to PAYMENT_PROCESSED
+      jsonDB.update('rides', rideId, {
+        status: 'PAYMENT_PROCESSED',
+        payment_completed_at: new Date().toISOString()
+      });
+
+      console.log(`✅ Payment verified for ride ${rideId}`);
+    }
+
+    return updatedPayment;
   }
 
   async addWalletBalance(userId, amount, transactionType, description, rideId = null) {
-    const query = `
-      INSERT INTO wallet_transactions (user_id, transaction_type, amount, ride_id, description, balance_after)
-      SELECT $1, $2, $3, $4, $5, wallet_balance + $3
-      FROM users
-      WHERE id = $1
-      RETURNING *
-    `;
+    const user = jsonDB.findOne('users', u => u.id === userId) ||
+                 jsonDB.findOne('captains', c => c.id === userId);
 
-    const result = await pool.query(query, [userId, transactionType, amount, rideId, description]);
-    
-    // Update user wallet balance
-    await pool.query(
-      `UPDATE users SET wallet_balance = wallet_balance + $1 WHERE id = $2`,
-      [amount, userId]
-    );
+    if (!user) {
+      throw new Error('User not found');
+    }
 
-    return result.rows[0];
+    const currentBalance = user.wallet_balance || 0;
+    const newBalance = currentBalance + parseFloat(amount);
+
+    // Update user balance
+    const table = user.user_type === 'captain' ? 'captains' : 'users';
+    jsonDB.update(table, userId, { wallet_balance: newBalance });
+
+    // Create transaction record
+    const transaction = {
+      user_id: userId,
+      transaction_type: transactionType,
+      amount: parseFloat(amount),
+      ride_id: rideId,
+      description: description,
+      balance_after: newBalance
+    };
+
+    const createdTransaction = jsonDB.insert('wallet_transactions', transaction);
+    console.log(`💰 Added ₹${amount} to ${user.name}'s wallet (Balance: ₹${newBalance})`);
+    return createdTransaction;
   }
 
   async deductWalletBalance(userId, amount, rideId) {
-    const userQuery = `SELECT wallet_balance FROM users WHERE id = $1`;
-    const userResult = await pool.query(userQuery, [userId]);
-    
-    if (userResult.rows[0].wallet_balance < amount) {
+    const user = jsonDB.findOne('users', u => u.id === userId) ||
+                 jsonDB.findOne('captains', c => c.id === userId);
+
+    if (!user) {
+      throw new Error('User not found');
+    }
+
+    const currentBalance = user.wallet_balance || 0;
+    if (currentBalance < amount) {
       throw new Error('Insufficient wallet balance');
     }
 
-    const query = `
-      INSERT INTO wallet_transactions (user_id, transaction_type, amount, ride_id, description, balance_after)
-      SELECT $1, 'debit', -$2, $3, 'Ride payment', wallet_balance - $2
-      FROM users
-      WHERE id = $1
-      RETURNING *
-    `;
+    const newBalance = currentBalance - parseFloat(amount);
 
-    const result = await pool.query(query, [userId, amount, rideId]);
-    
-    // Update user wallet balance
-    await pool.query(
-      `UPDATE users SET wallet_balance = wallet_balance - $1 WHERE id = $2`,
-      [amount, userId]
-    );
+    // Update user balance
+    const table = user.user_type === 'captain' ? 'captains' : 'users';
+    jsonDB.update(table, userId, { wallet_balance: newBalance });
 
-    return result.rows[0];
+    // Create transaction record
+    const transaction = {
+      user_id: userId,
+      transaction_type: 'debit',
+      amount: -parseFloat(amount),
+      ride_id: rideId,
+      description: 'Ride payment',
+      balance_after: newBalance
+    };
+
+    const createdTransaction = jsonDB.insert('wallet_transactions', transaction);
+    console.log(`💸 Deducted ₹${amount} from ${user.name}'s wallet (Balance: ₹${newBalance})`);
+    return createdTransaction;
   }
 
   async getWalletHistory(userId, limit = 20) {
-    const query = `
-      SELECT * FROM wallet_transactions
-      WHERE user_id = $1
-      ORDER BY created_at DESC
-      LIMIT $2
-    `;
+    const transactions = jsonDB.query('wallet_transactions', {
+      where: t => t.user_id === userId,
+      orderBy: 'created_at',
+      order: 'desc',
+      limit
+    });
 
-    const result = await pool.query(query, [userId, limit]);
-    return result.rows;
+    console.log(`📊 Retrieved ${transactions.length} wallet transactions for user ${userId}`);
+    return transactions;
   }
 }
 

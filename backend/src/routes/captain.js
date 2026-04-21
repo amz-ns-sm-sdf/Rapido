@@ -1,6 +1,7 @@
 import express from 'express';
-import pool from '../db/connection.js';
+import { jsonDB } from '../db/connection.js';
 import authService from '../services/authService.js';
+import rideService from '../services/rideService.js';
 
 const router = express.Router();
 
@@ -8,15 +9,14 @@ const router = express.Router();
 router.get('/profile', async (req, res) => {
   try {
     const captainId = req.user.userId;
-    
-    const query = `SELECT * FROM captains WHERE id = $1`;
-    const result = await pool.query(query, [captainId]);
 
-    if (result.rows.length === 0) {
+    const captain = jsonDB.findOne('captains', c => c.id === captainId);
+
+    if (!captain) {
       return res.status(404).json({ error: 'Captain not found' });
     }
 
-    res.json(result.rows[0]);
+    res.json(captain);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -46,16 +46,14 @@ router.post('/status', async (req, res) => {
       return res.status(400).json({ error: 'Invalid status' });
     }
 
-    const query = `
-      UPDATE captains
-      SET status = $1
-      WHERE id = $2
-      RETURNING *
-    `;
+    const updatedCaptain = jsonDB.update('captains', captainId, { status });
 
-    const result = await pool.query(query, [status, captainId]);
+    if (!updatedCaptain) {
+      return res.status(404).json({ error: 'Captain not found' });
+    }
 
-    res.json(result.rows[0]);
+    console.log(`🚗 Captain ${captainId} status updated to ${status}`);
+    res.json(updatedCaptain);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -66,34 +64,40 @@ router.get('/available-rides', async (req, res) => {
   try {
     const captainId = req.user.userId;
 
-    // Get captain's current location
-    const captainQuery = `
-      SELECT current_location, vehicle_type FROM captains WHERE id = $1
-    `;
-    const captainResult = await pool.query(captainQuery, [captainId]);
+    const captain = jsonDB.findOne('captains', c => c.id === captainId);
 
-    if (captainResult.rows.length === 0) {
+    if (!captain) {
       return res.status(404).json({ error: 'Captain not found' });
     }
 
-    const { vehicle_type } = captainResult.rows[0];
-
     // Find nearby ride requests
-    const ridesQuery = `
-      SELECT id, passenger_id, ride_type, pickup_location, pickup_address,
-        ST_Distance(pickup_location, current_location) / 1000 as distance_km
-      FROM rides r
-      CROSS JOIN captains c
-      WHERE r.status = 'REQUESTED' 
-        AND r.ride_type = $1
-        AND c.id = $2
-      ORDER BY distance_km ASC
-      LIMIT 5
-    `;
+    const availableRides = jsonDB.get('rides')
+      .filter(ride =>
+        ride.status === 'REQUESTED' &&
+        ride.ride_type === captain.vehicle_type &&
+        ride.pickup_location
+      )
+      .map(ride => {
+        const distance = rideService.calculateDistance(
+          captain.current_location.lat, captain.current_location.lng,
+          ride.pickup_location.lat, ride.pickup_location.lng
+        );
 
-    const ridesResult = await pool.query(ridesQuery, [vehicle_type, captainId]);
+        return {
+          id: ride.id,
+          passenger_id: ride.passenger_id,
+          ride_type: ride.ride_type,
+          pickup_location: ride.pickup_location,
+          pickup_address: ride.pickup_address,
+          distance_km: distance
+        };
+      })
+      .filter(ride => ride.distance_km <= 5) // Within 5km
+      .sort((a, b) => a.distance_km - b.distance_km)
+      .slice(0, 5);
 
-    res.json(ridesResult.rows);
+    console.log(`📍 Found ${availableRides.length} available rides for captain ${captainId}`);
+    res.json(availableRides);
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -105,20 +109,15 @@ router.post('/:rideId/accept', async (req, res) => {
     const rideId = req.params.rideId;
     const captainId = req.user.userId;
 
-    const query = `
-      UPDATE rides
-      SET captain_id = $1, status = 'CAPTAIN_ASSIGNED'
-      WHERE id = $2 AND status = 'REQUESTED'
-      RETURNING *
-    `;
+    const ride = jsonDB.findOne('rides', r => r.id === rideId && r.status === 'REQUESTED');
 
-    const result = await pool.query(query, [captainId, rideId]);
-
-    if (result.rows.length === 0) {
+    if (!ride) {
       return res.status(400).json({ error: 'Ride not available or already accepted' });
     }
 
-    res.json({ message: 'Ride accepted', ride: result.rows[0] });
+    const updatedRide = await rideService.assignCaptain(rideId, captainId);
+
+    res.json({ message: 'Ride accepted', ride: updatedRide });
   } catch (error) {
     res.status(500).json({ error: error.message });
   }
@@ -127,6 +126,7 @@ router.post('/:rideId/accept', async (req, res) => {
 // Decline ride
 router.post('/:rideId/decline', async (req, res) => {
   try {
+    console.log(`👎 Captain ${req.user.userId} declined ride ${req.params.rideId}`);
     res.json({ message: 'Ride declined' });
   } catch (error) {
     res.status(500).json({ error: error.message });

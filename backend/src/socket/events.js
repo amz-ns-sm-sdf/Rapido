@@ -1,29 +1,33 @@
-import { io } from '../index.js';
-import pool from '../db/connection.js';
+import { jsonDB } from '../db/connection.js';
 
 export function setupSocketIO(io) {
   io.on('connection', (socket) => {
     console.log(`User connected: ${socket.id}`);
 
+    // Captain joins their own room on connect
+    socket.on('captain:join', (data) => {
+      const { captainId } = data;
+      socket.join(`captain:${captainId}`);
+      socket.captainId = captainId;
+      console.log(`Captain ${captainId} joined room`);
+    });
+
     // Captain location tracking
-    socket.on('captain:location', async (data) => {
+    socket.on('captain:location', (data) => {
       const { captainId, lat, lng, rideId } = data;
 
-      // Broadcast to ride passengers
-      socket.to(`ride:${rideId}`).emit('captain:location-update', {
-        captainId,
-        lat,
-        lng,
-        timestamp: new Date().toISOString()
+      // Persist to JSON DB
+      jsonDB.update('captains', captainId, {
+        current_location: { lat: parseFloat(lat), lng: parseFloat(lng) }
       });
 
-      // Update database
-      const query = `
-        UPDATE captains
-        SET current_location = ST_GeographyFromText('SRID=4326;POINT(' || $2 || ' ' || $1 || ')')
-        WHERE id = $3
-      `;
-      await pool.query(query, [lat, lng, captainId]);
+      // Broadcast to ride passengers
+      if (rideId) {
+        socket.to(`ride:${rideId}`).emit('captain:location-update', {
+          captainId, lat, lng,
+          timestamp: new Date().toISOString()
+        });
+      }
     });
 
     // Join ride room

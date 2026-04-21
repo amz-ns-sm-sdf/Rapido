@@ -1,57 +1,59 @@
-import pool from '../db/connection.js';
+import { jsonDB } from '../db/connection.js';
 
 class RatingService {
   async createRating(rideId, fromId, toId, rating, review = '') {
-    const query = `
-      INSERT INTO ratings (ride_id, from_id, to_id, rating, review)
-      VALUES ($1, $2, $3, $4, $5)
-      RETURNING *
-    `;
+    const ratingRecord = {
+      ride_id: rideId,
+      from_id: fromId,
+      to_id: toId,
+      rating: parseInt(rating),
+      review: review
+    };
 
-    const result = await pool.query(query, [rideId, fromId, toId, rating, review]);
-    
+    const createdRating = jsonDB.insert('ratings', ratingRecord);
+
     // Update user/captain average rating
     await this.updateAverageRating(toId);
-    
-    return result.rows[0];
+
+    console.log(`⭐ Rating created: ${rating} stars for ride ${rideId}`);
+    return createdRating;
   }
 
   async updateAverageRating(userId) {
-    // Check if captain or user
-    const captainCheck = await pool.query(
-      'SELECT id FROM captains WHERE id = $1',
-      [userId]
-    );
+    // Check if captain
+    const captain = jsonDB.findOne('captains', c => c.id === userId);
 
-    if (captainCheck.rows.length > 0) {
-      const avgQuery = `
-        UPDATE captains
-        SET rating = (
-          SELECT AVG(rating)::NUMERIC(3,2) FROM ratings WHERE to_id = $1
-        )
-        WHERE id = $1
-      `;
-      await pool.query(avgQuery, [userId]);
+    if (captain) {
+      // Calculate average rating
+      const ratings = jsonDB.get('ratings').filter(r => r.to_id === userId);
+      const avgRating = ratings.length > 0
+        ? ratings.reduce((sum, r) => sum + r.rating, 0) / ratings.length
+        : 5.0;
+
+      jsonDB.update('captains', userId, {
+        rating: Math.round(avgRating * 100) / 100 // Round to 2 decimal places
+      });
+
+      console.log(`📊 Updated captain ${userId} average rating: ${avgRating.toFixed(2)}`);
     }
   }
 
   async getRideRating(rideId) {
-    const query = `
-      SELECT * FROM ratings WHERE ride_id = $1
-    `;
-    const result = await pool.query(query, [rideId]);
-    return result.rows;
+    const ratings = jsonDB.get('ratings').filter(r => r.ride_id === rideId);
+    console.log(`📝 Retrieved ${ratings.length} ratings for ride ${rideId}`);
+    return ratings;
   }
 
   async getUserRatings(userId, limit = 50) {
-    const query = `
-      SELECT r.*, ride_id FROM ratings
-      WHERE to_id = $1
-      ORDER BY created_at DESC
-      LIMIT $2
-    `;
-    const result = await pool.query(query, [userId, limit]);
-    return result.rows;
+    const ratings = jsonDB.query('ratings', {
+      where: r => r.to_id === userId,
+      orderBy: 'created_at',
+      order: 'desc',
+      limit
+    });
+
+    console.log(`📊 Retrieved ${ratings.length} ratings for user ${userId}`);
+    return ratings;
   }
 }
 

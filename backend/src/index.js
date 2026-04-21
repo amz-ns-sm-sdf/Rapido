@@ -11,6 +11,7 @@ import rideRoutes from './routes/ride.js';
 import captainRoutes from './routes/captain.js';
 import paymentRoutes from './routes/payment.js';
 import ratingRoutes from './routes/rating.js';
+import adminRoutes from './routes/admin.js';
 import authMiddleware from './middleware/auth.js';
 
 dotenv.config();
@@ -44,6 +45,7 @@ app.use('/api/ride', authMiddleware, rideRoutes);
 app.use('/api/captain', authMiddleware, captainRoutes);
 app.use('/api/payment', authMiddleware, paymentRoutes);
 app.use('/api/rating', authMiddleware, ratingRoutes);
+app.use('/api/admin', adminRoutes);
 
 // Socket.IO
 setupSocketIO(io);

@@ -1,98 +1,110 @@
-import pool from '../db/connection.js';
+import { jsonDB } from '../db/connection.js';
 
 class FareService {
+  // Hardcoded fare configuration for demo
+  getFareConfig(rideType) {
+    const configs = {
+      bike: { baseFare: 20, perKmRate: 3 },
+      auto: { baseFare: 50, perKmRate: 8 },
+      cab: { baseFare: 100, perKmRate: 15 }
+    };
+
+    return configs[rideType] || configs.bike;
+  }
+
   async calculateFare(rideType, distanceKm, surgeMultiplier = 1.0) {
-    const query = `
-      SELECT base_fare, per_km_rate
-      FROM fare_config
-      WHERE ride_type = $1 AND is_active = TRUE
-    `;
+    const config = this.getFareConfig(rideType);
+    const fare = (config.baseFare + (distanceKm * config.perKmRate)) * surgeMultiplier;
 
-    const result = await pool.query(query, [rideType]);
-    
-    if (result.rows.length === 0) {
-      throw new Error(`No fare config for ride type: ${rideType}`);
-    }
-
-    const { base_fare, per_km_rate } = result.rows[0];
-    const baseFare = parseFloat(base_fare);
-    const perKmRate = parseFloat(per_km_rate);
-
-    const fare = (baseFare + (distanceKm * perKmRate)) * surgeMultiplier;
+    console.log(`💰 Calculated fare for ${rideType}: ₹${Math.ceil(fare)} (${distanceKm}km × ₹${surgeMultiplier}x)`);
     return Math.ceil(fare);
   }
 
   async applyPromo(rideId, promoCode) {
-    const query = `
-      SELECT id, discount_percentage, discount_amount, max_uses, current_uses
-      FROM promo_codes
-      WHERE code = $1 AND is_active = TRUE
-        AND valid_from <= CURRENT_TIMESTAMP
-        AND valid_till >= CURRENT_TIMESTAMP
-        AND current_uses < max_uses
-    `;
+    const promo = jsonDB.findOne('promo_codes', p =>
+      p.code === promoCode &&
+      p.is_active &&
+      new Date(p.valid_from) <= new Date() &&
+      new Date(p.valid_till) >= new Date() &&
+      (!p.max_uses || p.current_uses < p.max_uses)
+    );
 
-    const result = await pool.query(query, [promoCode]);
-    
-    if (result.rows.length === 0) {
+    if (!promo) {
+      console.log(`❌ Invalid or expired promo: ${promoCode}`);
       return null;
     }
 
-    const promo = result.rows[0];
-    
     // Get current ride fare
-    const rideQuery = `SELECT estimated_fare FROM rides WHERE id = $1`;
-    const rideResult = await pool.query(rideQuery, [rideId]);
-    const currentFare = parseFloat(rideResult.rows[0].estimated_fare);
-
-    let discount = 0;
-    if (promo.discount_percentage) {
-      discount = (currentFare * parseFloat(promo.discount_percentage)) / 100;
-    } else if (promo.discount_amount) {
-      discount = parseFloat(promo.discount_amount);
+    const ride = jsonDB.findOne('rides', r => r.id === rideId);
+    if (!ride) {
+      console.log(`❌ Ride not found: ${rideId}`);
+      return null;
     }
 
-    // Link promo to ride
-    const linkQuery = `
-      INSERT INTO ride_promos (ride_id, promo_id, discount_applied)
-      VALUES ($1, $2, $3)
-    `;
-    await pool.query(linkQuery, [rideId, promo.id, discount]);
+    const currentFare = ride.estimated_fare || 0;
+    let discount = 0;
+
+    if (promo.discount_percentage) {
+      discount = (currentFare * promo.discount_percentage) / 100;
+    } else if (promo.discount_amount) {
+      discount = promo.discount_amount;
+    }
+
+    // Link promo to ride (store in ride record)
+    jsonDB.update('rides', rideId, {
+      promo_code: promoCode,
+      promo_discount: discount,
+      final_fare: currentFare - discount
+    });
 
     // Increment promo usage
-    const updateQuery = `
-      UPDATE promo_codes
-      SET current_uses = current_uses + 1
-      WHERE id = $1
-    `;
-    await pool.query(updateQuery, [promo.id]);
+    jsonDB.update('promo_codes', promo.id, {
+      current_uses: (promo.current_uses || 0) + 1
+    });
 
+    console.log(`🎟️ Applied promo ${promoCode}: ₹${discount} discount`);
     return { discount, newFare: currentFare - discount };
   }
 
   async getSurgeMultiplier(lat, lng, rideType) {
-    // Simple surge logic: count active rides in zone
-    const query = `
-      SELECT COUNT(*) as active_rides
-      FROM rides
-      WHERE status IN ('REQUESTED', 'CAPTAIN_ASSIGNED', 'CAPTAIN_ARRIVING', 'RIDE_STARTED')
-        AND ride_type = $1
-        AND ST_DWithin(
-          pickup_location,
-          ST_GeographyFromText('SRID=4326;POINT(' || $2 || ' ' || $3 || ')'),
-          2000
-        )
-    `;
+    // Count active rides in 2km radius
+    const activeRides = jsonDB.get('rides').filter(ride => {
+      const activeStatuses = ['REQUESTED', 'CAPTAIN_ASSIGNED', 'CAPTAIN_ARRIVING', 'RIDE_STARTED'];
+      if (!activeStatuses.includes(ride.status) || ride.ride_type !== rideType) {
+        return false;
+      }
 
-    const result = await pool.query(query, [rideType, lng, lat]);
-    const activeRides = parseInt(result.rows[0].active_rides);
+      // Calculate distance from pickup location
+      if (!ride.pickup_location) return false;
+
+      const distance = this.calculateDistance(
+        lat, lng,
+        ride.pickup_location.lat,
+        ride.pickup_location.lng
+      );
+
+      return distance <= 2; // 2km radius
+    }).length;
 
     // Surge multiplier logic
     let multiplier = 1.0;
     if (activeRides > 10) multiplier = 1.5;
     if (activeRides > 20) multiplier = 2.0;
 
+    console.log(`📈 Surge multiplier: ${multiplier}x (${activeRides} active rides)`);
     return multiplier;
+  }
+
+  // Helper function for distance calculation
+  calculateDistance(lat1, lng1, lat2, lng2) {
+    const R = 6371; // Earth's radius in km
+    const dLat = (lat2 - lat1) * Math.PI / 180;
+    const dLng = (lng2 - lng1) * Math.PI / 180;
+    const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+      Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+      Math.sin(dLng/2) * Math.sin(dLng/2);
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+    return R * c;
   }
 }
 
