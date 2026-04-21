@@ -1,0 +1,93 @@
+Build a full-stack Rapido clone (bike taxi app) with the following spec:
+
+## Apps to Build
+1. Passenger App (React Native or Flutter)
+2. Captain App (React Native or Flutter)
+3. Backend REST API (Node.js + Express)
+4. Admin Dashboard (React web)
+
+## Core Tech Stack
+- Backend: Node.js, Express, PostgreSQL + PostGIS, Redis
+- Mobile: React Native (Expo)
+- Auth: SMS OTP → JWT
+- Real-time: Socket.IO (captain location streaming)
+- Maps: Google Maps SDK
+- Payments: Razorpay
+- Push: Firebase FCM
+
+## Ride Types
+- Bike Taxi: base ₹20 + ₹3/km
+- Auto: Flexi Fare (passenger proposes, captain accepts/counters)
+- Cab: metered fare
+
+## Ride State Machine
+REQUESTED → CAPTAIN_ASSIGNED → CAPTAIN_ARRIVING → RIDE_STARTED → RIDE_COMPLETED → PAYMENT_PROCESSED → RATED
+Also handle: CANCELLED state at any pre-start stage
+
+## Data Models
+- User { id, phone, name, wallet_balance, saved_addresses[] }
+- Captain { id, phone, name, vehicle_type, vehicle_number, documents[], status: offline|online|on_ride, current_location, rating }
+- Ride { id, passenger_id, captain_id, pickup_coords, drop_coords, ride_type, status, fare, distance_km, pin, started_at, ended_at, payment_mode }
+- FareConfig { ride_type, base_fare, per_km_rate, surge_multiplier }
+- Incentive { captain_id, type: rain|long_pickup|daily|weekly, amount, earned_at }
+
+## Backend API Modules
+1. Auth Service — OTP send/verify, JWT issue
+2. Ride Service — book, cancel, status updates
+3. Matching Engine — PostGIS nearest captain query, broadcast ride request
+4. Fare Engine — calculate fare with surge + promo deduction
+5. Tracking Service — Socket.IO rooms per ride, captain emits location every 3s
+6. Payment Service — Razorpay order create, webhook capture, wallet credit
+7. Rating Service — post-ride rating for both passenger and captain
+8. Incentive Engine — evaluate and credit captain incentives
+9. Notification Service — FCM push on ride events
+
+## Passenger App Screens
+- Splash / OTP Login
+- Home (map + pickup/drop input)
+- Ride type selector with fare estimate
+- Captain searching screen
+- Live ride tracking screen (captain on map, ETA)
+- PIN display screen (show PIN to captain)
+- Ride summary + payment screen
+- Rating screen
+- Ride history
+- Profile + saved addresses
+- Wallet screen
+
+## Captain App Screens
+- OTP Login + Document upload onboarding
+- Home (toggle online/offline, map showing self location)
+- Incoming ride request popup (accept/decline with 15s timer)
+- Navigation screen (to pickup, then to drop)
+- PIN input screen (verify passenger PIN)
+- Earnings dashboard (today / week / month)
+- Incentives breakdown screen
+- Ride history
+- Support screen
+
+## Special Features
+- Flexi Fare for Auto: passenger proposes fare → captain counter-offers → mutual confirm
+- SOS button during ride → sends location to emergency contacts
+- Helmet flag for bike rides in captain profile
+- Promo code application at booking
+- Surge pricing based on demand/supply ratio in zone
+
+## Folder Structure
+/backend         → Express API
+/passenger-app   → React Native (Expo)
+/captain-app     → React Native (Expo)
+/admin-dashboard → React web
+/shared          → common types, constants
+
+## What to Generate
+1. Full folder structure
+2. Database schema SQL (with PostGIS extensions)
+3. All backend routes, controllers, services
+4. Socket.IO event contracts
+5. Both mobile apps with navigation and screens
+6. Seed data for testing (2 passengers, 3 captains, fare config)
+7. .env.example for all services
+8. README with setup instructions
+
+Start with backend first, then passenger app, then captain app.
